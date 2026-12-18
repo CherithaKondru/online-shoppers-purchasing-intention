@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+._*
+__MACOSX/
+
+# R and RStudio temporary files
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+.Rcheck/
+
+# Temporary files and editor backups
+*.Rout
+*.Rproj.user
+*~
+
+# Credentials and local environment
+.env
+.env.*
+!.env.example
+
+# R Markdown intermediate files
+*_cache/
+*_files/

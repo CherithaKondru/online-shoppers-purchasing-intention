@@ -1,0 +1,292 @@
+---
+title: "Final Project Report"
+subtitle: "Online Shopper Purchase Intention"
+author: "Cheritha Kondru, Sujith Umapathy"
+date: "APRIL 28th 2026"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+library(tidyverse)
+library(pROC)
+library(randomForest)
+library(arm)
+```
+# 1. Executive Summary
+
+This project analyzes online shopping session data to predict whether a user will make a purchase. We applied logistic regression, random forest, and Bayesian models to understand user behavior and identify key predictors of purchase intention.
+
+The models achieved strong performance, with an accuracy of around 88% and an AUC of approximately 0.88 on the test data. Page values, product related activity, and exit rates were found to be the most important factors influencing purchase decisions.
+
+These results can help e commerce companies identify high intent users and improve conversion rates through targeted marketing and better website design.
+
+# 2. Introduction
+
+The goal of this project is to predict whether an online shopping session results in a purchase. By analyzing user behavior such as browsing activity, time spent on pages, and visitor type, we aim to understand what factors influence purchase decisions.
+
+# 3. Data Description
+
+The dataset used in this project is the Online Shoppers Purchasing Intention Dataset, obtained from the UCI Machine Learning Repository and also available on Kaggle. It contains 12,330 online shopping sessions collected from an e commerce website over a one year period.
+
+The dataset includes 18 variables, with 10 numerical and 8 categorical variables. The numerical variables are Administrative, Administrative_Duration, Informational, Informational_Duration, ProductRelated, ProductRelated_Duration, BounceRates, ExitRates, PageValues, and SpecialDay. The categorical variables are Month, OperatingSystems, Browser, Region, TrafficType, VisitorType, Weekend, and Revenue.
+
+The response variable is Revenue, which indicates whether the session ended in a purchase (TRUE) or not (FALSE).
+
+The dataset is imbalanced, with 10422 non purchase sessions and 1908 purchase sessions, which is roughly an 85/15 split. This means accuracy alone can be misleading, so we also use AUC as a more reliable measure of model performance.
+
+For preprocessing, Revenue, Weekend, VisitorType, and Month were converted into factors in R. No missing values were found and no observations were removed.
+
+In the intermediate report, a different version of the dataset was mistakenly used, which resulted in a much larger number of observations. For the final analysis, we used the correct dataset containing 12,330 observations.
+
+```{r}
+data <- read.csv("data/online_shoppers_intention.csv")
+
+data$Revenue <- as.factor(data$Revenue)
+data$Weekend <- as.factor(data$Weekend)
+data$VisitorType <- as.factor(data$VisitorType)
+data$Month <- as.factor(data$Month)
+
+str(data)
+table(data$Revenue)
+```
+
+# 4. Exploratory Data Analysis
+
+```{r}
+ggplot(data, aes(x = ProductRelated_Duration)) +
+  geom_histogram(bins = 30, fill = "#2c7fb8", color = "white") +
+  labs(title = "Product Related Duration", x = "Duration", y = "Count") +
+  theme_minimal()
+``` 
+
+Most sessions have low product-related browsing time, while one shows a very high duration and a small number of sessions show average duration.
+
+```{r}
+ggplot(data, aes(x = BounceRates)) +
+  geom_histogram(bins = 30, fill = "#41ab5d", color = "white") +
+  labs(title = "Bounce Rates", x = "Bounce Rate", y = "Count") +
+  theme_minimal()
+```
+
+Bounce rates are generally low, indicating that most users continue browsing instead of leaving immediately.
+
+```{r}
+ggplot(data, aes(x = Revenue, y = ProductRelated_Duration, fill = Revenue)) +
+  geom_boxplot() +
+  scale_fill_manual(values = c("#9ecae1", "#3182bd")) +
+  labs(title = "Product Duration vs Revenue",
+       x = "Revenue",
+       y = "Product Related Duration") +
+  theme_minimal()
+```
+
+Sessions that result in a purchase tend to have higher product-related duration compared to non-purchase sessions. (here true means sessions resulted in a purchase and false meaning the session did not result a purchase)
+
+```{r}
+ggplot(data, aes(x = VisitorType, fill = Revenue)) +
+  geom_bar(position = "dodge") +
+  labs(title = "Visitor Type vs Revenue",
+       x = "Visitor Type",
+       y = "Count") +
+  theme_minimal()
+```     
+
+Returning visitors appear more likely to make purchases than new visitors.
+
+```{r}
+ggplot(data, aes(x = Weekend, fill = Revenue)) +
+  geom_bar(position = "dodge") +
+  labs(title = "Weekend vs Revenue",
+       x = "Weekend",
+       y = "Count") +
+  theme_minimal()
+``` 
+
+There does not appear to be a strong difference between weekend and weekday purchases.
+
+# 5. Logistic Regression Model
+
+```{r}
+set.seed(123)
+
+train_index <- sample(1:nrow(data), 0.7 * nrow(data))
+
+train <- data[train_index, ]
+test <- data[-train_index, ]
+
+model <- glm(Revenue ~ ProductRelated + ProductRelated_Duration + PageValues +
+               BounceRates + ExitRates + VisitorType + Weekend,
+             data = train,
+             family = "binomial")
+
+summary(model)
+```
+
+# Model Validation 
+
+```{r}
+
+prob <- predict(model, newdata = test, type = "response")
+
+pred <- ifelse(prob > 0.5, "TRUE", "FALSE")
+pred <- factor(pred, levels = levels(test$Revenue))
+
+confusion_matrix <- table(Predicted = pred, Actual = test$Revenue)
+knitr::kable(confusion_matrix, caption = "Confusion Matrix: Logistic Regression")
+
+accuracy <- mean(pred == test$Revenue)
+accuracy
+```
+
+# ROC Curve and AUC
+
+```{r}
+roc_obj <- roc(test$Revenue, prob)
+
+plot(roc_obj, main = "ROC Curve for Logistic Regression")
+
+auc(roc_obj)
+```
+
+The logistic regression results show that PageValues has a strong positive effect on purchase probability. BounceRates has a negative effect, meaning users who leave quickly are less likely to purchase. Product-related activity also increases the likelihood of a purchase.
+
+To validate the model, we used a train-test split. The confusion matrix and accuracy show how well the model performs on unseen test data. We also used the ROC curve and AUC value to check how well the model separates purchase sessions from non-purchase sessions. This helps us confirm that the model is useful for prediction and not only fitted to the training data.
+
+# Random Forest Model
+
+```{r}
+library(randomForest)
+
+set.seed(123)
+
+rf_model <- randomForest(Revenue ~ ProductRelated + ProductRelated_Duration + PageValues +
+                           BounceRates + ExitRates + VisitorType + Weekend,
+                         data = train,
+                         importance = TRUE)
+
+rf_pred <- predict(rf_model, newdata = test)
+
+rf_confusion_matrix <- table(Predicted = rf_pred, Actual = test$Revenue)
+knitr::kable(rf_confusion_matrix, caption = "Confusion Matrix: Random Forest")
+
+rf_accuracy <- mean(rf_pred == test$Revenue)
+rf_accuracy
+
+importance(rf_model)
+varImpPlot(rf_model)
+```
+
+We also used a random forest model to compare with logistic regression. Random forest can capture more complex relationships in the data. The accuracy shows how well this model performs on test data. The variable importance plot helps us understand which variables are most important for predicting purchase intention.
+
+The random forest model performs slightly better than logistic regression, with higher accuracy on the test data. This suggests that nonlinear relationships and interactions between variables are present in the dataset. However, logistic regression is still useful because it is more interpretable.
+
+# Bootstrap Validation
+
+```{r}
+set.seed(123)
+
+B <- 100
+boot_acc <- numeric(B)
+
+for(i in 1:B){
+  
+  sample_index <- sample(1:nrow(train), replace = TRUE)
+  boot_train <- train[sample_index, ]
+  
+  boot_model <- glm(Revenue ~ ProductRelated + ProductRelated_Duration + PageValues +
+                      BounceRates + ExitRates + VisitorType + Weekend,
+                    data = boot_train,
+                    family = "binomial")
+  
+  prob_boot <- predict(boot_model, newdata = test, type = "response")
+  pred_boot <- ifelse(prob_boot > 0.5, "TRUE", "FALSE")
+  pred_boot <- factor(pred_boot, levels = levels(test$Revenue))
+  
+  boot_acc[i] <- mean(pred_boot == test$Revenue)
+}
+
+mean(boot_acc)
+sd(boot_acc)
+```
+
+We used bootstrap sampling to evaluate the stability of the logistic regression model. The model was trained on multiple resampled datasets, and accuracy was computed on the test data for each iteration.
+
+The average accuracy across bootstrap samples is similar to the original model accuracy, and the low variation suggests that the model is stable and not highly sensitive to the training data.
+
+# Bayesian Logistic Regression
+
+```{r}
+bayes_model <- bayesglm(Revenue ~ ProductRelated + ProductRelated_Duration + PageValues +
+                          BounceRates + ExitRates + VisitorType + Weekend,
+                        data = train,
+                        family = binomial())
+
+summary(bayes_model)
+
+prob_bayes <- predict(bayes_model, newdata = test, type = "response")
+
+pred_bayes <- ifelse(prob_bayes > 0.5, "TRUE", "FALSE")
+pred_bayes <- factor(pred_bayes, levels = levels(test$Revenue))
+
+bayes_confusion_matrix <- table(Predicted = pred_bayes, Actual = test$Revenue)
+knitr::kable(bayes_confusion_matrix, caption = "Confusion Matrix: Bayesian Model")
+
+bayes_accuracy <- mean(pred_bayes == test$Revenue)
+bayes_accuracy
+```
+
+We applied Bayesian logistic regression using the arm package. This method uses weakly informative Cauchy priors on the coefficients, which helps regularize the model and reduce overfitting.
+
+The Bayesian model achieved an accuracy of 0.8802 on the test data, which is very similar to the standard logistic regression model. This indicates that the model performance is consistent across different approaches.
+
+The coefficient signs and important variables were also similar to the regular logistic regression model. PageValues and product related activity had positive effects, while exit rates had a negative effect. This suggests that the results are robust and not sensitive to the choice of modeling method.
+
+This model also addresses the Bayesian inference component mentioned in the original project proposal.The results also align closely with the bootstrap validation, further confirming the stability of the model.
+
+# 6. PCA Analysis
+
+```{r}
+numeric_data <- data %>%
+  select_if(is.numeric)
+
+pca <- prcomp(numeric_data, scale=TRUE)
+
+summary(pca)
+plot(pca, type="l", main="Scree Plot")
+```
+
+The scree plot shows that the first few principal components explain a substantial proportion of the total variance. After the first several components, the additional variance explained begins to level off, indicating diminishing returns. This suggests that the dataset can be effectively summarized using a smaller number of principal components.
+
+However, PCA was mainly used for understanding the structure of the data and reducing dimensionality, and was not directly used in the prediction models.This suggests that dimensionality reduction was not necessary for improving prediction performance in this case.
+
+# 7. Business Recommendations
+
+Based on our analysis, companies should focus on increasing user engagement on product pages, since higher product related activity is linked to purchases.
+
+Reducing exit rates should also be a priority, as users who leave quickly are less likely to buy.
+
+The model can be used to identify high intent users and provide targeted offers to increase conversion rates.
+
+# 8. Causal Discussion
+
+Our model shows relationships between variables and purchase intention, but it does not prove causation.
+
+For example, higher page values are associated with purchases, but we cannot say that increasing page values will directly cause more purchases.
+
+To study causation, we would need experiments such as A/B testing where we change website features and compare outcomes.
+
+There may also be confounding variables such as user intent or marketing exposure that affect both browsing behavior and purchase decisions. Controlled experiments would be required to isolate these effects.
+
+# 9. Conclusion 
+
+This project applied logistic regression, random forest, Bayesian logistic regression, bootstrap validation, and PCA to predict online purchase intention. The results were consistent across all approaches, with accuracy around 0.88 and AUC of 0.88, showing that the findings are stable.
+
+PageValues, exit rates, and product related activity were the strongest predictors of purchase behavior. These results can be used by e commerce companies to identify high intent users and improve conversion rates through targeted strategies.
+
+Overall, this analysis demonstrates how statistical models can be used to support better decision making in e commerce.
